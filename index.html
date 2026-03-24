@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>搶旗大戰 - 必勝邏輯遊戲</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap');
+        
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            touch-action: manipulation;
+            background-color: #f8fafc;
+        }
+
+        .flag-container {
+            perspective: 1000px;
+        }
+
+        .flag {
+            transition: all 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+            transform-origin: bottom center;
+        }
+
+        .flag.removed {
+            opacity: 0;
+            transform: translateY(-120px) rotate(20deg) scale(0.3);
+            pointer-events: none;
+        }
+
+        * {
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+        }
+
+        .btn-active:active {
+            transform: scale(0.95);
+        }
+
+        @keyframes wave {
+            0%, 100% { transform: skewY(0deg); }
+            50% { transform: skewY(-5deg); }
+        }
+        .triangle-flag {
+            animation: wave 2s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-2xl bg-white rounded-3xl shadow-2xl overflow-hidden border-4 border-indigo-100">
+        <div id="header-bg" class="bg-indigo-600 p-6 text-white text-center transition-colors duration-500">
+            <h1 id="game-title" class="text-3xl font-bold mb-2">🚩 搶旗大戰 (第 1 回合)</h1>
+            <div id="game-rule" class="text-indigo-100 text-sm leading-relaxed bg-indigo-700/50 p-3 rounded-xl inline-block">
+                規則：桌上 15 支旗，每次拿走 1 至 3 支，<br>
+                <span class="font-bold text-yellow-300 text-lg underline">拿走最後一支的便勝出</span>
+            </div>
+        </div>
+
+        <div class="p-8">
+            <div id="status-bar" class="flex justify-between items-center mb-6">
+                <span class="text-xl font-semibold text-gray-700">剩餘旗子：<span id="flag-count" class="text-indigo-600 text-3xl">15</span></span>
+                <span id="turn-indicator" class="px-4 py-1 rounded-full bg-green-100 text-green-700 font-bold border border-green-200">同學的回合</span>
+            </div>
+
+            <div id="flags-box" class="flag-container flex flex-wrap justify-center gap-x-6 gap-y-8 py-12 min-h-[280px] bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200">
+            </div>
+
+            <div id="controls" class="flex flex-wrap justify-center gap-4 mt-8">
+            </div>
+
+            <button id="next-level-btn" onclick="nextLevel()" class="hidden w-full mt-6 bg-orange-500 hover:bg-orange-600 text-white font-bold py-4 rounded-2xl text-xl shadow-md transition-all">
+                進入下一回合
+            </button>
+            <button id="restart-btn" onclick="initGame()" class="hidden w-full mt-6 bg-indigo-400 hover:bg-indigo-500 text-white font-bold py-4 rounded-2xl text-xl shadow-md transition-all">
+                重新開始本關
+            </button>
+        </div>
+
+        <div id="footer-rule" class="bg-gray-50 p-4 text-center text-gray-400 text-xs tracking-widest uppercase">
+            當前規則：1-3 支，最後拿旗者勝出
+        </div>
+    </div>
+
+    <div id="win-modal" class="fixed inset-0 bg-black/60 flex items-center justify-center hidden z-50 p-4">
+        <div class="bg-white rounded-3xl p-10 text-center shadow-2xl max-w-sm w-full border-4 border-indigo-200">
+            <div id="win-icon" class="text-7xl mb-4">🏆</div>
+            <h2 id="win-title" class="text-3xl font-bold text-gray-800 mb-2">同學贏了！</h2>
+            <p id="win-msg" class="text-gray-600 mb-8"></p>
+            <button id="modal-action-btn" onclick="handleModalAction()" class="w-full bg-indigo-600 text-white font-bold py-4 rounded-xl text-lg shadow-lg transition-colors">繼續遊戲</button>
+        </div>
+    </div>
+
+    <script>
+        let currentLevel = 1;
+        let totalFlags = 15;
+        let currentFlags = 15;
+        let isUserTurn = true;
+        let isGameOver = false;
+        let winMode = 'last_wins'; 
+        let maxPerTurn = 3;
+        let opponentName = "AI 機械人";
+        let isMultiplayer = false;
+
+        const flagsBox = document.getElementById('flags-box');
+        const flagCountDisplay = document.getElementById('flag-count');
+        const gameTitle = document.getElementById('game-title');
+        const gameRule = document.getElementById('game-rule');
+        const footerRule = document.getElementById('footer-rule');
+        const turnIndicator = document.getElementById('turn-indicator');
+        const nextLevelBtn = document.getElementById('next-level-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        const winModal = document.getElementById('win-modal');
+        const controlsContainer = document.getElementById('controls');
+        const headerBg = document.getElementById('header-bg');
+        const modalBtn = document.getElementById('modal-action-btn');
+
+        function createFlagSVG() {
+            return `
+                <svg width="40" height="70" viewBox="0 0 40 80" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="18" y="5" width="4" height="70" rx="2" fill="#334155"/>
+                    <circle cx="20" cy="5" r="3" fill="#475569"/>
+                    <path class="triangle-flag" fill="#EF4444" d="M22 10L38 20L22 30V10Z">
+                        <animate attributeName="d" 
+                            values="M22 10L38 20L22 30V10Z;M22 10L35 20L22 30V10Z;M22 10L38 20L22 30V10Z" 
+                            dur="2s" repeatCount="indefinite" />
+                    </path>
+                    <path d="M22 10L38 20L22 30V10Z" fill="#DC2626"/>
+                </svg>
+            `;
+        }
+
+        function initGame() {
+            isUserTurn = true;
+            isGameOver = false;
+            headerBg.className = "p-6 text-white text-center transition-colors duration-500 ";
+            modalBtn.className = "w-full text-white font-bold py-4 rounded-xl text-lg shadow-lg transition-colors ";
+
+            if (currentLevel === 1) {
+                isMultiplayer = false;
+                opponentName = "AI 機械人";
+                totalFlags = 15;
+                maxPerTurn = 3;
+                winMode = 'last_wins';
+                headerBg.classList.add("bg-indigo-600");
+                modalBtn.classList.add("bg-indigo-600");
+                gameTitle.innerText = "🚩 搶旗大戰 (第 1 回合)";
+                gameRule.innerHTML = `規則：桌上 15 支旗，每次拿走 1 至 3 支，<br>
+                                     <span class="font-bold text-yellow-300 text-lg underline">拿走最後一支的便勝出</span>`;
+                footerRule.innerText = "當前對手：AI 機械人 | 規則：1-3 支，最後勝";
+            } else if (currentLevel === 2) {
+                isMultiplayer = false;
+                opponentName = "AI 機械人";
+                totalFlags = 15;
+                maxPerTurn = 3;
+                winMode = 'last_loses';
+                headerBg.classList.add("bg-purple-600");
+                modalBtn.classList.add("bg-purple-600");
+                gameTitle.innerText = "🚩 搶旗大戰 (第 2 回合)";
+                gameRule.innerHTML = `規則：桌上 15 支旗，每次拿走 1 至 3 支，<br>
+                                     <span class="font-bold text-red-300 text-lg underline">拿走最後一支的便輸掉</span>`;
+                footerRule.innerText = "當前對手：AI 機械人 | 規則：1-3 支，最後輸";
+            } else {
+                isMultiplayer = true;
+                opponentName = "老師";
+                totalFlags = 20;
+                maxPerTurn = 4;
+                winMode = 'last_loses';
+                headerBg.classList.add("bg-emerald-600");
+                modalBtn.classList.add("bg-emerald-600");
+                gameTitle.innerText = "🚩 終極對決：同學 vs 老師";
+                gameRule.innerHTML = `<span class="text-yellow-200 font-bold">恭喜你去到最後一關，今次請你向你的老師發出挑戰！</span><br>
+                                     規則：20 支旗，每次拎 1 至 4 支，<span class="underline">拿最後一支的人輸</span>`;
+                footerRule.innerText = "當前模式：雙人對戰 (同學 vs 老師) | 規則：1-4 支，最後輸";
+            }
+
+            currentFlags = totalFlags;
+            winModal.classList.add('hidden');
+            nextLevelBtn.classList.add('hidden');
+            restartBtn.classList.add('hidden');
+            
+            generateButtons();
+            
+            flagsBox.innerHTML = '';
+            for (let i = 0; i < totalFlags; i++) {
+                const flagWrapper = document.createElement('div');
+                flagWrapper.className = 'flag';
+                flagWrapper.innerHTML = createFlagSVG();
+                flagsBox.appendChild(flagWrapper);
+            }
+            
+            updateUI();
+        }
+
+        function generateButtons() {
+            controlsContainer.innerHTML = '';
+            for (let i = 1; i <= maxPerTurn; i++) {
+                const btn = document.createElement('button');
+                btn.innerText = `拎 ${i} 支`;
+                let btnColor = currentLevel === 3 ? "bg-emerald-600 hover:bg-emerald-700" : (currentLevel === 2 ? "bg-purple-600 hover:bg-purple-700" : "bg-indigo-600 hover:bg-indigo-700");
+                btn.className = `btn-active ${btnColor} text-white font-bold py-5 px-8 rounded-2xl text-xl shadow-lg transition-all disabled:opacity-30 disabled:grayscale`;
+                btn.onclick = () => makeMove(i);
+                controlsContainer.appendChild(btn);
+            }
+        }
+
+        function updateUI() {
+            flagCountDisplay.innerText = currentFlags;
+            
+            if (isMultiplayer) {
+                if (isUserTurn) {
+                    turnIndicator.innerText = "同學的回合";
+                    turnIndicator.className = "px-4 py-1 rounded-full bg-blue-100 text-blue-700 font-bold border border-blue-200";
+                } else {
+                    turnIndicator.innerText = "老師的回合";
+                    turnIndicator.className = "px-4 py-1 rounded-full bg-emerald-100 text-emerald-700 font-bold border border-emerald-200";
+                }
+            } else {
+                if (isUserTurn) {
+                    turnIndicator.innerText = "同學的回合";
+                    turnIndicator.className = "px-4 py-1 rounded-full bg-green-100 text-green-700 font-bold border border-green-200";
+                } else {
+                    turnIndicator.innerText = `${opponentName}思考中...`;
+                    turnIndicator.className = "px-4 py-1 rounded-full bg-orange-100 text-orange-700 font-bold border border-orange-200";
+                }
+            }
+
+            const flags = document.querySelectorAll('.flag');
+            flags.forEach((f, index) => {
+                if (index >= currentFlags) {
+                    f.classList.add('removed');
+                } else {
+                    f.classList.remove('removed');
+                }
+            });
+            
+            setButtonsDisabled(!isUserTurn && !isMultiplayer || isGameOver);
+        }
+
+        async function makeMove(num) {
+            if (isGameOver || num > currentFlags) return;
+
+            currentFlags -= num;
+            updateUI();
+            
+            if (isMultiplayer) {
+                if (checkEndGame(isUserTurn ? '同學' : '老師')) return;
+                isUserTurn = !isUserTurn;
+                updateUI();
+            } else {
+                isUserTurn = false;
+                updateUI();
+                if (checkEndGame('同學')) return;
+                await new Promise(resolve => setTimeout(resolve, 1000));
+                aiAction();
+            }
+        }
+
+        function aiAction() {
+            if (isGameOver) return;
+            let take = 1;
+
+            if (winMode === 'last_wins') {
+                take = currentFlags % (maxPerTurn + 1);
+                if (take === 0) take = 1; 
+            } else {
+                let mod = maxPerTurn + 1;
+                let target = 1;
+                while (target < currentFlags) {
+                    target += mod;
+                }
+                target -= mod;
+                take = currentFlags - target;
+                if (take < 1 || take > maxPerTurn) take = 1; 
+            }
+
+            currentFlags -= take;
+            isUserTurn = true;
+            updateUI();
+            checkEndGame('AI');
+        }
+
+        function checkEndGame(lastPlayer) {
+            if (currentFlags <= 0) {
+                isGameOver = true;
+                let winner;
+
+                if (winMode === 'last_wins') {
+                    winner = lastPlayer;
+                } else {
+                    if (isMultiplayer) {
+                        winner = (lastPlayer === '同學') ? '老師' : '同學';
+                    } else {
+                        winner = (lastPlayer === '同學') ? 'AI' : '同學';
+                    }
+                }
+
+                showWinModal(winner);
+                
+                if (winner === '同學' && currentLevel < 3) {
+                    nextLevelBtn.classList.remove('hidden');
+                } else {
+                    restartBtn.classList.remove('hidden');
+                }
+                return true;
+            }
+            return false;
+        }
+
+        function showWinModal(winner) {
+            winModal.classList.remove('hidden');
+            const title = document.getElementById('win-title');
+            const msg = document.getElementById('win-msg');
+            const icon = document.getElementById('win-icon');
+            const btn = document.getElementById('modal-action-btn');
+
+            if (winner === '同學') {
+                title.innerText = "同學贏了！";
+                icon.innerText = "🎓🏅";
+                if (currentLevel === 1) {
+                    msg.innerText = "第一關通過！下一關同樣是 15 支旗，但改成：拿到最後一支的人輸！";
+                    btn.innerText = "挑戰下一回合";
+                } else if (currentLevel === 2) {
+                    msg.innerText = "太厲害了！你已經準備好面對終極對戰了：請邀請老師一起參與挑戰！";
+                    btn.innerText = "進入終極挑戰";
+                } else {
+                    msg.innerText = "太驚人了！你成功戰勝了老師！你就是邏輯戰神！";
+                    btn.innerText = "重新開始遊戲";
+                }
+            } else if (winner === '老師') {
+                title.innerText = "老師贏了！";
+                msg.innerText = "老師笑著說：『觀察一下規律，再來挑戰吧！』";
+                icon.innerText = "👨‍🏫";
+                btn.innerText = "重新挑戰老師";
+            } else {
+                title.innerText = "AI 贏了！";
+                msg.innerText = "AI 略勝一籌！仔細思考數字規律，再來一局吧。";
+                icon.innerText = "🤖";
+                btn.innerText = "再試一次";
+            }
+        }
+
+        function handleModalAction() {
+            const title = document.getElementById('win-title').innerText;
+            if (title === "同學贏了！") {
+                if (currentLevel < 3) {
+                    nextLevel();
+                } else {
+                    currentLevel = 1;
+                    initGame();
+                }
+            } else {
+                initGame();
+            }
+        }
+
+        function nextLevel() {
+            currentLevel++;
+            initGame();
+        }
+
+        function setButtonsDisabled(disabled) {
+            const buttons = document.querySelectorAll('#controls button');
+            buttons.forEach((btn, index) => {
+                const num = index + 1;
+                btn.disabled = disabled || num > currentFlags;
+            });
+        }
+
+        // 初始化遊戲
+        window.onload = initGame;
+    </script>
+</body>
+</html>
